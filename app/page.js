@@ -1,5 +1,6 @@
 'use client';
 import PdfUpload from './components/PdfUpload';
+import BlogStudio from './components/BlogStudio';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Chart as ChartJS,
@@ -617,6 +618,7 @@ window.onafterprint=()=>window.close();
           <span className={step === 'search' ? 'active' : ''}>1 기업검색</span>
           <span className={step === 'summary' ? 'active' : ''}>2 기본요약</span>
           <span className={step === 'analysis' ? 'active' : ''}>3 핵심지표</span>
+          <span className={step === 'blog' ? 'active' : ''}>4 Blog Studio</span>
         </div>
       </header>
 
@@ -860,8 +862,25 @@ window.onafterprint=()=>window.close();
 
               <section className="insight final screen-only"><h2>종합 재무분석</h2>{insights.map((line) => <p key={line}>{line}</p>)}<div className="notice">본 분석은 DART 공시 재무계정을 기반으로 한 자동 분석이며, 기업가치나 투자 적합성을 단독으로 판단하는 자료가 아닙니다. 계정 누락 가능성과 산업별 차이를 고려해 공시 주석 및 사업보고서 원문을 함께 확인해야 합니다.</div></section>
 
-              <div className="actions no-print"><button className="secondary" onClick={() => setStep('summary')}>← 기본 요약</button><button onClick={printReport}>PDF 분석보고서 저장</button></div>
+              <div className="actions no-print"><button className="secondary" onClick={() => setStep('summary')}>← 기본 요약</button><button className="secondary" onClick={() => setStep('blog')}>블로그 콘텐츠 만들기</button><button onClick={printReport}>PDF 분석보고서 저장</button></div>
             </>
+          )}
+
+          {step === 'blog' && (
+            <BlogStudio
+              company={selected}
+              years={analysisYears}
+              metrics={metrics}
+              healthScore={healthScore}
+              sectionComments={sectionComments}
+              checkpoints={checkpoints}
+              executiveSummary={executiveSummary}
+              insights={insights}
+              analysisSource={analysisSource}
+              reportLabel={reportCode ? reportName(reportCode) : '감사보고서'}
+              fsLabel={fsDiv === 'CFS' ? '연결재무제표' : '별도재무제표'}
+              onBack={() => setStep('analysis')}
+            />
           )}
         </div>
       )}
