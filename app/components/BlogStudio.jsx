@@ -331,7 +331,18 @@ export default function BlogStudio({
           <div className="blog-actions">
             <button className="secondary" onClick={onBack}>← 재무분석으로</button>
             <button className="secondary" onClick={copyBody}>{copied ? '본문 복사 완료' : '본문 전체 복사'}</button>
-            <button onClick={() => window.open('https://blog.naver.com/PostWriteForm.naver', '_blank', 'noopener,noreferrer')}>네이버 글쓰기 열기</button>
+            <button
+  onClick={() => {
+    const blogId = process.env.NEXT_PUBLIC_NAVER_BLOG_ID;
+    window.open(
+      `https://blog.naver.com/PostWriteForm.naver?blogId=${blogId}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  }}
+>
+  네이버 글쓰기 열기
+</button>
           </div>
         </div>
       </div>
