@@ -29,7 +29,25 @@ function parseAmount(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function findAccount(rows, aliases) {
+// 계정별로 조회할 재무제표 구분입니다. 자본변동표(SCE) 등의 같은 이름 계정이 잘못 잡히지 않도록 제한합니다.
+const STATEMENT_OF = {
+  revenue: ['IS', 'CIS'],
+  operatingIncome: ['IS', 'CIS'],
+  netIncome: ['IS', 'CIS'],
+  totalAssets: ['BS'],
+  currentAssets: ['BS'],
+  totalLiabilities: ['BS'],
+  currentLiabilities: ['BS'],
+  totalEquity: ['BS'],
+  operatingCashFlow: ['CF'],
+  investingCashFlow: ['CF'],
+  financingCashFlow: ['CF'],
+  capex: ['CF'],
+};
+
+function findAccount(allRows, aliases, statements) {
+  const scoped = statements ? allRows.filter((r) => statements.includes(r.sj_div)) : allRows;
+  const rows = scoped.length ? scoped : allRows;
   for (const alias of aliases) {
     const exact = rows.find((r) => String(r.account_nm).replace(/\s/g, '') === alias.replace(/\s/g, ''));
     if (exact) return exact;
@@ -44,8 +62,10 @@ function findAccount(rows, aliases) {
 function normalizeYear(rows, year, reportCode) {
   const result = { year: Number(year), reportCode };
   for (const [key, aliases] of Object.entries(ACCOUNT_ALIASES)) {
-    const row = findAccount(rows, aliases);
-    result[key] = row ? parseAmount(row.thstrm_amount || row.thstrm_add_amount) : null;
+    const row = findAccount(rows, aliases, STATEMENT_OF[key]);
+    // 분기·반기보고서의 손익계산서는 thstrm_amount가 해당 3개월치, thstrm_add_amount가 기초부터의 누적치입니다.
+    // 현금흐름표·재무상태표와 기간을 맞추기 위해 누적치를 우선 사용합니다. (사업보고서는 누적치가 비어 있음)
+    result[key] = row ? parseAmount(row.thstrm_add_amount || row.thstrm_amount) : null;
   }
   return result;
 }

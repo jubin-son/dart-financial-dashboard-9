@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -48,6 +49,9 @@ export default function PdfUpload({
 
   const [status, setStatus] =
     useState('idle');
+
+  const busy = disabled || status === 'loading';
+  const [dragging, setDragging] = useState(false);
 
   const [message, setMessage] =
     useState('');
@@ -158,15 +162,18 @@ setMessage('PDF 내용을 읽고 있습니다...');
         setProgressStep(2);
 setMessage('재무제표 핵심 계정을 추출하고 있습니다...');
 
-      const financialData =
-        extractFinancialData(
-          fullText
-        );
+      const financialData = {
+          ...extractFinancialData(
+            fullText
+          ),
+          // AI 질문에서 근거를 찾을 때 사용합니다.
+          sourceText: fullText,
+        };
         setProgressStep(3);
 
       console.log(
         'PDF 재무제표 추출 결과:',
-        financialData
+        financialData.years
       );
 
       setExtractedData(
@@ -202,42 +209,63 @@ setMessage(
     }
   }
 
-  async function handleFile(
-    event
-  ) {
-    const file =
-      event.target.files?.[0];
+  async function acceptFile(file) {
+    if (!file || busy) return;
 
-    if (!file) return;
-
-    if (
-      file.type !==
-      'application/pdf'
-    ) {
-      alert(
-        'PDF 파일만 선택할 수 있습니다.'
-      );
-
-      event.target.value = '';
+    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+      alert('PDF 파일만 업로드할 수 있습니다.');
       return;
     }
 
-    const maxSize =
-      20 * 1024 * 1024;
-
-    if (file.size > maxSize) {
-      alert(
-        '20MB 이하의 PDF 파일을 선택해 주세요.'
-      );
-
-      event.target.value = '';
+    if (file.size > 20 * 1024 * 1024) {
+      alert('20MB 이하의 PDF 파일을 선택해 주세요.');
       return;
     }
 
     onFileSelect?.(file);
-
     await extractPdfText(file);
   }
+
+  function handleFile(event) {
+    const file = event.target.files?.[0];
+    // 같은 파일을 다시 골라도 동작하도록 비웁니다.
+    event.target.value = '';
+    acceptFile(file);
+  }
+
+  // 업로드 칸을 살짝 벗어나 놓아도 브라우저가 PDF를 열며 화면을 떠나지 않게 막습니다.
+  useEffect(() => {
+    const prevent = (event) => {
+      if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+    };
+  }, []);
+
+  const dropzoneProps = {
+    className: `pdf-dropzone${dragging ? ' active' : ''}${busy ? ' disabled' : ''}`,
+    onDragEnter: (event) => {
+      event.preventDefault();
+      if (!busy) setDragging(true);
+    },
+    onDragOver: (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+    },
+    onDragLeave: (event) => {
+      // 안쪽 글자나 버튼 위로 옮겨갈 때는 강조 표시를 유지합니다.
+      if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+    },
+    onDrop: (event) => {
+      event.preventDefault();
+      setDragging(false);
+      acceptFile(event.dataTransfer.files?.[0]);
+    },
+  };
 
   function formatFileSize(
     bytes
@@ -267,24 +295,6 @@ setMessage(
 
   return (
     <section className="pdf-upload-card">
-      <div className="pdf-upload-head">
-        <div className="eyebrow">
-          AUDIT REPORT UPLOAD
-        </div>
-
-        <h3>
-          감사보고서 PDF 업로드
-        </h3>
-
-        <p>
-          DART 자동분석이
-          지원되지 않는 경우
-          감사보고서를 직접
-          업로드해 분석할 수
-          있습니다.
-        </p>
-      </div>
-
       <input
         ref={inputRef}
         type="file"
@@ -300,18 +310,19 @@ setMessage(
       />
 
       {!selectedFile ? (
-        <div className="pdf-dropzone">
+        <div {...dropzoneProps}>
           <div className="pdf-icon">
             PDF
           </div>
 
           <strong>
-            감사보고서 PDF를
-            선택하세요.
+            {dragging
+              ? '여기에 놓으면 업로드됩니다.'
+              : '감사보고서 PDF를 여기로 끌어다 놓으세요.'}
           </strong>
 
           <span>
-            PDF 형식 · 최대 20MB
+            또는 아래 버튼으로 선택 · 최대 20MB
           </span>
 
           <button
@@ -324,7 +335,7 @@ setMessage(
           </button>
         </div>
       ) : (
-        <div className="pdf-dropzone">
+        <div {...dropzoneProps}>
           <div className="selected-pdf">
             <div className="selected-pdf-icon">
               PDF
@@ -454,15 +465,6 @@ setMessage(
             marginTop: 18,
           }}
         >
-          <div
-            className="eyebrow"
-            style={{
-              marginBottom: 8,
-            }}
-          >
-            EXTRACTED FINANCIAL DATA
-          </div>
-
           <h3>
             재무제표 추출 결과
           </h3>
@@ -473,10 +475,7 @@ setMessage(
               color: '#64748b',
             }}
           >
-            자동 추출 결과입니다.
-            실제 분석 전 원문과
-            숫자가 일치하는지
-            확인하세요.
+            원문과 숫자가 맞는지 확인하세요.
           </p>
 
           <div

@@ -1,6 +1,8 @@
 'use client';
 import PdfUpload from './components/PdfUpload';
 import BlogStudio from './components/BlogStudio';
+import CostPanel from './components/CostPanel';
+import FinancialQA from './components/FinancialQA';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Chart as ChartJS,
@@ -23,6 +25,12 @@ const REPORT_OPTIONS = [
   { code: '11013', label: '1분기보고서', shortLabel: '1분기' },
   { code: '11012', label: '반기보고서', shortLabel: '반기' },
   { code: '11014', label: '3분기보고서', shortLabel: '3분기' },
+];
+const TABS = [
+  { key: 'summary', label: '요약' },
+  { key: 'cost', label: '비용' },
+  { key: 'analysis', label: '세부 지표' },
+  { key: 'qa', label: 'AI 질문' },
 ];
 const reportName = (code) => REPORT_OPTIONS.find((item) => item.code === code)?.label || '사업보고서';
 const reportShortName = (code) => REPORT_OPTIONS.find((item) => item.code === code)?.shortLabel || '연간';
@@ -56,20 +64,27 @@ const growth = (current, previous) => current != null && previous ? ((current - 
 const ratio = (a, b) => a != null && b ? (a / b) * 100 : null;
 const avg = (a, b) => a != null && b != null ? (a + b) / 2 : a ?? b;
 
+// 분기·반기 누적 손익을 1년 기준으로 환산하는 배수입니다. (1분기 3개월, 반기 6개월, 3분기 9개월)
+const ANNUALIZE_FACTOR = { '11013': 4, '11012': 2, '11014': 4 / 3 };
+
 function calculateMetrics(years) {
   const current = years.at(-1) || {};
   const previous = years.at(-2) || {};
+  const annualizeFactor = ANNUALIZE_FACTOR[current.reportCode] || 1;
+  const annualizedNetIncome = current.netIncome != null ? current.netIncome * annualizeFactor : null;
   return {
     current,
     previous,
+    annualized: annualizeFactor !== 1,
     revenueGrowth: growth(current.revenue, previous.revenue),
     operatingGrowth: growth(current.operatingIncome, previous.operatingIncome),
     netGrowth: growth(current.netIncome, previous.netIncome),
     assetGrowth: growth(current.totalAssets, previous.totalAssets),
     operatingMargin: ratio(current.operatingIncome, current.revenue),
     netMargin: ratio(current.netIncome, current.revenue),
-    roa: ratio(current.netIncome, avg(current.totalAssets, previous.totalAssets)),
-    roe: ratio(current.netIncome, avg(current.totalEquity, previous.totalEquity)),
+    // 분기·반기보고서의 전기(previous)는 전년 동기말이므로 평균잔액은 전년 동기말과 당기말의 평균입니다.
+    roa: ratio(annualizedNetIncome, avg(current.totalAssets, previous.totalAssets)),
+    roe: ratio(annualizedNetIncome, avg(current.totalEquity, previous.totalEquity)),
     debtRatio: ratio(current.totalLiabilities, current.totalEquity),
     currentRatio: ratio(current.currentAssets, current.currentLiabilities),
     equityRatio: ratio(current.totalEquity, current.totalAssets),
@@ -184,7 +199,7 @@ function generateSectionComments(m) {
       ? `영업이익 증가율(${pct(m.operatingGrowth)})이 매출 증가율(${pct(m.revenueGrowth)})을 상회해 외형 성장과 함께 수익성도 개선된 흐름입니다.`
       : `영업이익 증가율(${pct(m.operatingGrowth)})이 매출 증가율(${pct(m.revenueGrowth)})보다 낮아 원가율 또는 판매관리비 부담을 추가로 확인할 필요가 있습니다.`);
   }
-  if (m.roe != null) profitability.push(`ROE는 ${pct(m.roe)}로 자기자본이 순이익 창출에 활용된 효율을 보여줍니다. 업종 평균과 과거 추세를 함께 비교해야 해석의 정확도가 높아집니다.`);
+  if (m.roe != null) profitability.push(`ROE는 ${m.annualized ? '연환산 기준 ' : ''}${pct(m.roe)}로 자기자본이 순이익 창출에 활용된 효율을 보여줍니다. 업종 평균과 과거 추세를 함께 비교해야 해석의 정확도가 높아집니다.`);
 
   const stability = [];
   if (m.debtRatio != null) stability.push(`부채비율은 ${pct(m.debtRatio)}입니다. ${m.debtRatio < 100 ? '자기자본보다 부채가 적어 재무구조가 비교적 안정적인 편입니다.' : m.debtRatio > 200 ? '자기자본 대비 부채 부담이 높은 편이므로 차입금과 이자비용을 점검해야 합니다.' : '부채 부담은 관리 가능한 범위로 보이지만 업종 특성과 차입 구조를 함께 확인해야 합니다.'}`);
@@ -272,6 +287,7 @@ export default function Home() {
   const [reportCompany, setReportCompany] = useState(null);
   const [availableReports, setAvailableReports] = useState([]);
   const [reportLoading, setReportLoading] = useState(false);
+  const [analyzedReport, setAnalyzedReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
   const [companyIndexReady, setCompanyIndexReady] = useState(false);
@@ -280,6 +296,7 @@ export default function Home() {
   const [peerResults, setPeerResults] = useState([]);
   const [peers, setPeers] = useState([]);
   const [peerLoading, setPeerLoading] = useState(false);
+  const [metricKey, setMetricKey] = useState('profitability');
   const [showDirectPdfUpload, setShowDirectPdfUpload] = useState(false);
   const marginChartRef = useRef(null);
   const stabilityChartRef = useRef(null);
@@ -386,6 +403,7 @@ const metrics = useMemo(
       ]);
       setCompanyInfo(info.company);
       setYears(fin.years || []);
+      setAnalyzedReport(report);
       setPeers([]);
       setStep('summary');
     } catch (err) {
@@ -395,7 +413,20 @@ const metrics = useMemo(
       setLoadingMessage('');
     }
   }
-function analyzeAuditPdf(data) {
+// DART에서 받은 파일명 "[회사명]감사보고서(2025.04.10).pdf"에서 회사 이름만 남깁니다.
+function companyNameFromPdf(file) {
+  // macOS 파일명은 한글 자모가 분리돼 있을 수 있어 먼저 합칩니다.
+  return String(file?.name || '')
+    .normalize('NFC')
+    .replace(/\.pdf$/i, '')
+    .replace(/(연결)?\s*감사보고서.*$/, '')
+    .replace(/[\[\]()_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// company: 기업을 고른 뒤 보고서 선택 창에서 올린 경우에만 전달됩니다.
+function analyzeAuditPdf(data, company = null) {
   if (!data?.years?.length) {
     setError('분석할 PDF 재무데이터가 없습니다.');
     return;
@@ -403,28 +434,16 @@ function analyzeAuditPdf(data) {
 
   setAuditFinancialData(data);
   setYears(data.years);
+  setAnalyzedReport(null);
 
-  // 기업 검색 후 PDF 업로드한 경우
-  if (reportCompany) {
-    setSelected(reportCompany);
-  }
-
-  // 메인 화면에서 PDF를 바로 업로드한 경우
-  else if (!selected && auditPdf) {
-    const fileName = auditPdf.name
-      .replace(/\.pdf$/i, '')
-      .replace(/감사보고서.*$/i, '')
-      .replace(/[\[\]()]/g, '')
-      .trim();
-
-    setSelected({
-      corpName: fileName || 'PDF 업로드 기업',
-      stockCode: '',
-      corpCode: '',
-    });
-
-    setCompanyInfo(null);
-  }
+  // 메인 화면에서 바로 올린 PDF는 이전에 본 기업과 무관하므로 파일명에서 이름을 가져옵니다.
+  setSelected(company || {
+    corpName: companyNameFromPdf(auditPdf) || 'PDF 업로드 기업',
+    stockCode: '',
+    corpCode: '',
+  });
+  setCompanyInfo(null);
+  setPeers([]);
 
   setAvailableReports([]);
   setReportCode(null);
@@ -437,6 +456,17 @@ function analyzeAuditPdf(data) {
 
   setStep('summary');
 }
+  function startNewSearch() {
+    setAuditPdf(null);
+    setAuditFinancialData(null);
+    setYears([]);
+    setSelected(null);
+    setCompanyInfo(null);
+    setAnalyzedReport(null);
+    setMetricKey('profitability');
+    setStep('search');
+  }
+
   async function searchPeers(e) {
     e?.preventDefault();
     if (peerQuery.trim().length < 2) return;
@@ -575,7 +605,7 @@ html,body{margin:0;padding:0;width:297mm;height:210mm;overflow:hidden;background
 </style></head><body><main class="sheet">
 <header class="header"><div><div class="eyebrow">DART FINANCIAL INSIGHT</div><h1>${escapeHtml(selected?.corpName)} 재무분석 보고서</h1></div><div class="meta"><div class="pdf-score"><strong>${Number.isFinite(healthScore.total) ? Math.round(healthScore.total) : '-'}점</strong><small>재무 건강도</small></div><b>${escapeHtml(metrics.current.year)} ${escapeHtml(reportName(reportCode))}</b><span>${fsDiv === 'CFS' ? '연결재무제표' : '별도재무제표'} · Open DART</span></div></header>
 <section class="kpis">
-${[['매출액',money(metrics.current.revenue)],['영업이익',money(metrics.current.operatingIncome)],['당기순이익',money(metrics.current.netIncome)],['자산총계',money(metrics.current.totalAssets)],['부채비율',pct(metrics.debtRatio)],['ROE',pct(metrics.roe)]].map(([l,v])=>`<div class="kpi"><span>${escapeHtml(l)}</span><strong>${escapeHtml(v)}</strong></div>`).join('')}
+${[['매출액',money(metrics.current.revenue)],['영업이익',money(metrics.current.operatingIncome)],['당기순이익',money(metrics.current.netIncome)],['자산총계',money(metrics.current.totalAssets)],['부채비율',pct(metrics.debtRatio)],[metrics.annualized?'ROE (연환산)':'ROE',pct(metrics.roe)]].map(([l,v])=>`<div class="kpi"><span>${escapeHtml(l)}</span><strong>${escapeHtml(v)}</strong></div>`).join('')}
 </section>
 <section class="grid">
 ${card('수익성','profitability',images.profitability,sectionComments.profitability.join(' '))}
@@ -613,105 +643,52 @@ window.onafterprint=()=>window.close();
   return (
     <main>
       <header className="topbar no-print">
-        <div className="brand" onClick={() => setStep('search')}>DART Insight <small>made by Jubin Son</small></div>
-        <div className="steps">
-          <span className={step === 'search' ? 'active' : ''}>1 기업검색</span>
-          <span className={step === 'summary' ? 'active' : ''}>2 기본요약</span>
-          <span className={step === 'analysis' ? 'active' : ''}>3 핵심지표</span>
-          <span className={step === 'blog' ? 'active' : ''}>4 Blog Studio</span>
-        </div>
+        <button type="button" className="brand" onClick={startNewSearch}>DART Insight <small>made by Jubin Son</small></button>
+        {step !== 'search' && <button type="button" className="text-button" onClick={startNewSearch}>다른 기업 검색</button>}
       </header>
 
       {step === 'search' && (
         <section className="hero container">
-          <div className="eyebrow">OPEN DART FINANCIAL ANALYSIS</div>
-          <h1>공시 데이터를<br />의사결정 정보로 바꿉니다.</h1>
-          <p>기업을 검색하고 사업·분기·반기보고서를 선택하면 재무제표 기본 요약과 핵심 재무지표를 자동 분석합니다.</p>
+          <h1>어떤 기업이 궁금하세요?</h1>
+          <p>기업을 검색하면 재무제표를 분석하고 질문에 답해 드려요.</p>
           <form className="searchbox" onSubmit={searchCompanies}>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="기업명 또는 종목코드 입력 (예: 삼성전자, 005930)" />
-            <button disabled={loading || query.trim().length < 2}>{loading ? '처리 중...' : '기업 검색'}</button>
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="기업명 또는 종목코드" />
+            <button disabled={loading || query.trim().length < 2}>{loading ? '처리 중' : '검색'}</button>
           </form>
-          <div
-  style={{
-    display: 'flex',
-    alignItems: 'center',
-    gap: 14,
-    margin: '22px 0',
-  }}
->
-  <div
-    style={{
-      height: 1,
-      flex: 1,
-      background: '#e2e8f0',
-    }}
-  />
-
-  <span
-    style={{
-      fontSize: 12,
-      color: '#94a3b8',
-      fontWeight: 600,
-    }}
-  >
-    또는
-  </span>
-
-  <div
-    style={{
-      height: 1,
-      flex: 1,
-      background: '#e2e8f0',
-    }}
-  />
-</div>
-
-<button
-  type="button"
-  onClick={() => {
-  if (!showDirectPdfUpload) {
-    setAuditPdf(null);
-    setAuditFinancialData(null);
-  }
-
-  setShowDirectPdfUpload((prev) => !prev);
-}}
-  style={{
-    width: '100%',
-    padding: '14px 18px',
-    borderRadius: 12,
-    border: '1px solid #d7def0',
-    background: '#ffffff',
-    color: '#2457d6',
-    fontSize: 14,
-    fontWeight: 700,
-    cursor: 'pointer',
-  }}
->
-  {showDirectPdfUpload
-    ? 'PDF 업로드 닫기'
-    : '감사보고서 PDF 바로 업로드'}
-</button>
-{showDirectPdfUpload && (
-  <PdfUpload
-    selectedFile={auditPdf}
-    onFileSelect={setAuditPdf}
-    onExtractedData={setAuditFinancialData}
-    onAnalyze={analyzeAuditPdf}
-  />
-)}
           <div className="filters">
             <label>공시연도 <input type="number" value={baseYear} onChange={(e) => setBaseYear(Number(e.target.value))} /></label>
             <label>재무제표 <select value={fsDiv} onChange={(e) => setFsDiv(e.target.value)}><option value="CFS">연결</option><option value="OFS">별도</option></select></label>
+            <button
+              type="button"
+              className="text-button"
+              aria-expanded={showDirectPdfUpload}
+              onClick={() => {
+                if (!showDirectPdfUpload) {
+                  setAuditPdf(null);
+                  setAuditFinancialData(null);
+                }
+                setShowDirectPdfUpload((prev) => !prev);
+              }}
+            >
+              {showDirectPdfUpload ? 'PDF 업로드 닫기' : '감사보고서 PDF 업로드'}
+            </button>
           </div>
-          <div className={`index-status ${companyIndexReady ? 'ready' : ''}`}>{companyIndexReady ? '기업 검색 준비 완료' : '기업 목록을 미리 준비하는 중입니다. 첫 검색만 조금 더 걸릴 수 있습니다.'}</div>
+          {showDirectPdfUpload && (
+            <PdfUpload
+              selectedFile={auditPdf}
+              onFileSelect={setAuditPdf}
+              onExtractedData={setAuditFinancialData}
+              onAnalyze={(data) => analyzeAuditPdf(data)}
+            />
+          )}
+          {loading && !companyIndexReady && <div className="index-status">첫 검색은 조금 더 걸릴 수 있어요.</div>}
           {loading && loadingMessage && <div className="loading-status"><span className="spinner" />{loadingMessage}</div>}
           {error && <div className="error">{error}</div>}
           <div className="results">
             {companies.map((company) => (
               <button className="company-row" key={company.corpCode} onClick={() => openReportSelector(company)} disabled={loading}>
-                <div><strong>{company.corpName}</strong><span>{company.stockCode || '비상장'} · DART {company.corpCode}</span></div>
-                <span>보고서 선택 →</span>
+                <div><strong>{company.corpName}</strong><span>{company.stockCode || '비상장'}</span></div>
+                <span aria-hidden="true">→</span>
               </button>
             ))}
           </div>
@@ -721,17 +698,21 @@ window.onafterprint=()=>window.close();
       {step !== 'search' && (
         <div className="container report">
           <section className="report-head">
-            <div>
-              <div className="eyebrow">FINANCIAL ANALYSIS REPORT</div>
-              <h1>{selected?.corpName}</h1>
-              <p>{metrics.current.year}년 {reportName(reportCode)} · {fsDiv === 'CFS' ? '연결재무제표' : '별도재무제표'} 기준 · 단위: 원</p>
-            </div>
-            <div className="company-meta">
-              <span>종목코드 {selected?.stockCode || '-'}</span>
-              <span>대표자 {companyInfo?.ceo_nm || '-'}</span>
-              <span>결산월 {companyInfo?.acc_mt || '-'}</span>
-            </div>
+            <h1>{selected?.corpName}</h1>
+            <p>
+              {analysisSource === 'PDF'
+                ? `${metrics.current.year}년 감사보고서 PDF`
+                : `${metrics.current.year}년 ${reportName(reportCode)} · ${fsDiv === 'CFS' ? '연결' : '별도'}${selected?.stockCode ? ` · ${selected.stockCode}` : ''}`}
+            </p>
           </section>
+
+          {step !== 'blog' && (
+            <nav className="report-tabs no-print" aria-label="분석 화면">
+              {TABS.filter((tab) => tab.key !== 'cost' || analyzedReport).map((tab) => (
+                <button key={tab.key} type="button" className={step === tab.key ? 'active' : ''} aria-current={step === tab.key ? 'page' : undefined} onClick={() => setStep(tab.key)}>{tab.label}</button>
+              ))}
+            </nav>
+          )}
 
           {step === 'summary' && (
             <>
@@ -745,125 +726,126 @@ window.onafterprint=()=>window.close();
                   <article className="kpi" key={label}><span>{label}</span><strong>{money(value)}</strong><em className={change >= 0 ? 'up' : 'down'}>{change == null ? '비교 불가' : `전년 대비 ${change >= 0 ? '+' : ''}${change.toFixed(1)}%`}</em></article>
                 ))}
               </section>
-              <section className="panel chart-panel"><h2>{analysisPeriodLabel} 손익 추세</h2><div className="chart"><Line data={incomeChart} options={chartOptions} /></div></section>
-              <section className="panel"><h2>재무제표 기본 요약</h2>
-              <div
-  style={{
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-    marginBottom: 18,
-    padding: '8px 14px',
-    borderRadius: 999,
-    fontSize: 13,
-    fontWeight: 600,
-    background:
-      analysisSource === 'PDF'
-        ? '#f3e8ff'
-        : '#ecfdf5',
-    color:
-      analysisSource === 'PDF'
-        ? '#7c3aed'
-        : '#047857',
-  }}
->
-  {analysisSource === 'PDF'
-    ? '📄 감사보고서 PDF 분석'
-    : '🟢 DART 사업보고서 분석'}
-</div>
-              <div className="table-wrap"><table><thead><tr><th>항목</th>{years.map((y) => <th key={y.year}>{y.year}</th>)}<th>전년 대비</th></tr></thead><tbody>
-                {[
-                  ['매출액','revenue'],['영업이익','operatingIncome'],['당기순이익','netIncome'],['자산총계','totalAssets'],['부채총계','totalLiabilities'],['자본총계','totalEquity']
-                ].map(([label,key]) => <tr key={key}><td>{label}</td>{years.map((y) => <td key={y.year}>{money(y[key])}</td>)}<td>{pct(growth(metrics.current[key], metrics.previous[key]))}</td></tr>)}
-              </tbody></table></div></section>
-              <section className="insight"><h2>기본 분석</h2>{insights.slice(0,3).map((line) => <p key={line}>{line}</p>)}</section>
-              <div className="actions no-print">
-                <button
-                 className="secondary"
-                 onClick={() => {
-                  setAuditPdf(null);
-                  setAuditFinancialData(null);
-                  setYears([]);
-                  setSelected(null);
-                  setCompanyInfo(null);
-                  setStep('search');
-                 }}
-                >
-                 다른 기업 검색
-                </button>
-                <button onClick={() => setStep('analysis')}>핵심 분석지표 보기 →</button></div>
+              <ul className="summary-points">{insights.slice(0, 3).map((line) => <li key={line}>{line}</li>)}</ul>
+              <section className="panel chart-panel">
+                <h2>{analysisPeriodLabel} 손익 추세</h2>
+                <div className="chart small"><Line data={incomeChart} options={chartOptions} /></div>
+                <details className="fold">
+                  <summary>연도별 금액 보기</summary>
+                  <div className="table-wrap"><table><thead><tr><th>항목</th>{years.map((y) => <th key={y.year}>{y.year}</th>)}<th>전년 대비</th></tr></thead><tbody>
+                    {[
+                      ['매출액','revenue'],['영업이익','operatingIncome'],['당기순이익','netIncome'],['자산총계','totalAssets'],['부채총계','totalLiabilities'],['자본총계','totalEquity']
+                    ].map(([label,key]) => <tr key={key}><td>{label}</td>{years.map((y) => <td key={y.year}>{money(y[key])}</td>)}<td>{pct(growth(metrics.current[key], metrics.previous[key]))}</td></tr>)}
+                  </tbody></table></div>
+                </details>
+              </section>
             </>
+          )}
+
+          {/* 탭을 옮겨도 다시 불러오지 않도록 화면에 남겨 두고 숨깁니다. */}
+          {analyzedReport && (
+            <div hidden={step !== 'cost'}>
+              <CostPanel
+                report={analyzedReport}
+                fsDiv={fsDiv}
+                money={money}
+                periodLabel={reportCode === '11011' ? '전년' : '전년 동기'}
+              />
+            </div>
           )}
 
           {step === 'analysis' && (
             <>
-              <section className="health-score-panel">
-                <div className="health-score-main">
-                  <div className="score-gauge" style={{'--score': Number.isFinite(healthScore.total) ? healthScore.total : 0}}>
-                    <div><strong>{Number.isFinite(healthScore.total) ? Math.round(healthScore.total) : '-'}</strong><span>/ 100</span></div>
-                  </div>
-                  <div className="score-summary">
-                    <div className="eyebrow">FINANCIAL HEALTH SCORE</div>
-                    <h2>재무 건강도 <em>{healthScore.grade}</em></h2>
-                    <p>수익성·안정성·성장성·현금흐름을 각각 25점으로 환산한 내부 비교용 지표입니다. 확보되지 않은 계정은 0점 처리하지 않고, 확인 가능한 지표끼리 재가중했습니다.</p>
-                    <small>데이터 충족률 {healthScore.coverage.toFixed(0)}% · 투자등급 또는 신용등급이 아닙니다.</small>
-                  </div>
+              <section className="panel">
+                <div className="score-line">
+                  <div><span>재무 건강도</span><strong>{Number.isFinite(healthScore.total) ? Math.round(healthScore.total) : '-'}<small>/100</small></strong></div>
+                  <em>{healthScore.grade}</em>
                 </div>
-                <div className="score-breakdown">
+                <div className="score-tabs">
                   {healthScore.sections.map((section) => (
-                    <article key={section.key}>
-                      <div><span>{section.label}</span><strong>{Number.isFinite(section.score) ? section.score.toFixed(1) : '-'}<small>/25</small></strong></div>
-                      <div className="score-track"><i style={{width: `${Number.isFinite(section.score) ? section.score / 25 * 100 : 0}%`, background: section.color}} /></div>
-                      <p>{section.available}/{section.total}개 지표 반영</p>
-                    </article>
+                    <button key={section.key} type="button" aria-pressed={metricKey === section.key} className={metricKey === section.key ? 'active' : ''} onClick={() => setMetricKey(section.key)}>
+                      <span>{section.label}</span>
+                      <strong>{Number.isFinite(section.score) ? Math.round(section.score) : '-'}<small>/25</small></strong>
+                      <i className="score-track"><b style={{width: `${Number.isFinite(section.score) ? section.score / 25 * 100 : 0}%`}} /></i>
+                    </button>
                   ))}
                 </div>
-                <details className="score-method"><summary>점수 산식 보기</summary><p>수익성은 영업이익률·순이익률·ROE, 안정성은 부채비율·유동비율·자기자본비율, 성장성은 매출·영업이익·총자산 증가율, 현금흐름은 영업현금흐름·현금전환율·잉여현금흐름을 사용합니다. 기준값은 업종 평균이 아닌 일반적인 재무분석 구간이므로 기업 간 비교 시 동일 업종과 동일 기간을 함께 확인해야 합니다.</p></details>
+                {/* PDF 저장에 네 차트가 모두 필요해, 고르지 않은 항목도 그려 두고 접어 둡니다. */}
+                <div className="metric-pane" data-open={metricKey === 'profitability'}>
+                  <div className="metric-cards">{[['영업이익률',metrics.operatingMargin],['순이익률',metrics.netMargin],[metrics.annualized?'ROA (연환산)':'ROA',metrics.roa],[metrics.annualized?'ROE (연환산)':'ROE',metrics.roe]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{pct(v)}</strong></article>)}</div>
+                  <h3>이익률 추세</h3>
+                  <div className="chart small"><Line ref={marginChartRef} data={marginChart} options={{...chartOptions, scales:{y:{ticks:{callback:(v)=>`${v}%`}}}}} /></div>
+                  <p className="metric-comment">{sectionComments.profitability.join(' ')}</p>
+                </div>
+                <div className="metric-pane" data-open={metricKey === 'stability'}>
+                  <div className="metric-cards">{[['부채비율',metrics.debtRatio],['유동비율',metrics.currentRatio],['자기자본비율',metrics.equityRatio]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{pct(v)}</strong></article>)}</div>
+                  <h3>부채와 자본</h3>
+                  <div className="chart small doughnut"><Doughnut ref={stabilityChartRef} data={stabilityChart} options={{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'}}}} /></div>
+                  <p className="metric-comment">{sectionComments.stability.join(' ')}</p>
+                </div>
+                <div className="metric-pane" data-open={metricKey === 'growth'}>
+                  <div className="metric-cards">{[['매출액',metrics.revenueGrowth],['영업이익',metrics.operatingGrowth],['당기순이익',metrics.netGrowth],['총자산',metrics.assetGrowth]].map(([l,v])=><article className="mini" key={l}><span>{l} 증가율</span><strong>{pct(v)}</strong></article>)}</div>
+                  <h3>전년 대비 증감률</h3>
+                  <div className="chart small"><Bar ref={growthChartRef} data={{labels:['매출액','영업이익','당기순이익','총자산'],datasets:[{label:'전년 대비 증감률',data:[metrics.revenueGrowth,metrics.operatingGrowth,metrics.netGrowth,metrics.assetGrowth],backgroundColor:['#2457d6','#12a594','#f59e0b','#7c3aed'],borderRadius:8}]}} options={{...chartOptions,scales:{y:{ticks:{callback:(v)=>`${v}%`}}}}} /></div>
+                  <p className="metric-comment">{sectionComments.growth.join(' ')}</p>
+                </div>
+                <div className="metric-pane" data-open={metricKey === 'cashflow'}>
+                  <div className="metric-cards">{[['영업현금흐름',money(metrics.current.operatingCashFlow)],['현금전환율',pct(metrics.cashConversion)],['추정 잉여현금흐름',money(metrics.freeCashFlow)]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{v}</strong></article>)}</div>
+                  <h3>활동별 현금흐름</h3>
+                  <div className="chart small"><Bar ref={cashChartRef} data={cashChart} options={chartOptions} /></div>
+                  <p className="metric-comment">{sectionComments.cashflow.join(' ')}</p>
+                </div>
               </section>
 
-              <section className="decision-dashboard">
-                <article className="executive-card">
-                  <div className="eyebrow">EXECUTIVE SUMMARY</div><h2>3줄 핵심 요약</h2>
-                  {executiveSummary.map((line) => <p key={line}>{line}</p>)}
-                </article>
-                <article className="warning-card"><div className="eyebrow">RISK SIGNALS</div><h2>위험 신호</h2><div className="warning-list">
-                  {warnings.map((item) => <div className={`warning-item ${item.level}`} key={item.title}><span>{item.level === 'good' ? '✓' : '!'}</span><div><strong>{item.title}</strong><p>{item.detail}</p></div></div>)}
-                </div></article>
-                <article className="checkpoint-card"><div className="eyebrow">NEXT CHECKPOINTS</div><h2>추가 확인 항목</h2><ol>{checkpoints.map((item) => <li key={item}>{item}</li>)}</ol></article>
+              <section className="panel">
+                <h2>주의할 점</h2>
+                <ul className="warning-lines">
+                  {warnings.map((item) => <li className={item.level} key={item.title}><strong>{item.title}</strong><span>{item.detail}</span></li>)}
+                </ul>
               </section>
 
-              <section className="peer-panel">
-                <div className="peer-head"><div><div className="eyebrow">PEER COMPARISON</div><h2>비교기업 분석</h2><p>DART에서 비교기업을 최대 2개 선택해 동일 기준연도의 핵심지표와 건강도를 비교합니다.</p></div></div>
+              <section className="panel folds">
+                <details className="fold">
+                  <summary>비교기업과 비교하기</summary>
                 <form className="peer-search" onSubmit={searchPeers}><input value={peerQuery} onChange={(e) => setPeerQuery(e.target.value)} placeholder="비교기업 검색"/><button disabled={peerLoading || peerQuery.trim().length < 2}>{peerLoading ? '조회 중' : '검색'}</button></form>
                 {peerResults.length > 0 && <div className="peer-results">{peerResults.map((c) => <button key={c.corpCode} onClick={() => addPeer(c)} disabled={peers.length >= 2}><strong>{c.corpName}</strong><span>{c.stockCode || '비상장'} · 추가</span></button>)}</div>}
-                <div className="peer-table-wrap"><table className="peer-table"><thead><tr><th>기업</th><th>건강도</th><th>영업이익률</th><th>ROE</th><th>부채비율</th><th>매출증가율</th><th></th></tr></thead><tbody>
+                <div className="peer-table-wrap"><table className="peer-table"><thead><tr><th>기업</th><th>건강도</th><th>영업이익률</th><th>{metrics.annualized ? 'ROE (연환산)' : 'ROE'}</th><th>부채비율</th><th>매출증가율</th><th></th></tr></thead><tbody>
                   <tr className="primary-company"><td>{selected?.corpName}</td><td>{Number.isFinite(healthScore.total) ? Math.round(healthScore.total) : '-'}</td><td>{pct(metrics.operatingMargin)}</td><td>{pct(metrics.roe)}</td><td>{pct(metrics.debtRatio)}</td><td>{pct(metrics.revenueGrowth)}</td><td>분석대상</td></tr>
                   {peers.map((peer) => <tr key={peer.company.corpCode}><td>{peer.company.corpName}</td><td>{Number.isFinite(peer.score.total) ? Math.round(peer.score.total) : '-'}</td><td>{pct(peer.metrics.operatingMargin)}</td><td>{pct(peer.metrics.roe)}</td><td>{pct(peer.metrics.debtRatio)}</td><td>{pct(peer.metrics.revenueGrowth)}</td><td><button className="remove-peer" onClick={() => removePeer(peer.company.corpCode)}>삭제</button></td></tr>)}
                 </tbody></table></div>
-                <p className="peer-note">※ 이는 사용자가 선택한 비교기업 평균이며 공식 업종 평균이 아닙니다. 동일 업종·결산월·연결 기준 여부를 확인해야 합니다.</p>
+                <p className="peer-note">직접 고른 기업끼리의 비교이며 업종 평균이 아닙니다.</p>
+                </details>
+                <details className="fold">
+                  <summary>더 확인해 볼 항목</summary>
+                  <ul>{checkpoints.map((item) => <li key={item}>{item}</li>)}</ul>
+                </details>
+                <details className="fold">
+                  <summary>점수 계산 방법</summary>
+                  <p>수익성·안정성·성장성·현금흐름을 각각 25점으로 환산합니다. 확인되지 않은 계정은 0점으로 처리하지 않고 나머지 지표로 계산합니다. 기준값은 업종 평균이 아닌 일반적인 재무분석 구간이며, 투자등급이나 신용등급이 아닙니다. (데이터 충족률 {healthScore.coverage.toFixed(0)}%)</p>
+                </details>
               </section>
 
-              <section className="metric-section"><div className="section-title"><span>01</span><div><h2>수익성 분석</h2><p>매출이 실제 이익으로 전환되는 수준과 자산·자본 활용 효율을 확인합니다.</p></div></div>
-                <div className="analysis-grid"><div className="metric-cards">{[['영업이익률',metrics.operatingMargin],['순이익률',metrics.netMargin],['ROA',metrics.roa],['ROE',metrics.roe]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{pct(v)}</strong></article>)}</div><div className="panel chart-panel"><h3>이익률 추세</h3><div className="chart small"><Line ref={marginChartRef} data={marginChart} options={{...chartOptions, scales:{y:{ticks:{callback:(v)=>`${v}%`}}}}} /></div></div></div><div className="section-comment profitability-comment"><strong>분석 코멘트</strong><p>{sectionComments.profitability.join(' ')}</p></div>
-              </section>
-
-              <section className="metric-section"><div className="section-title"><span>02</span><div><h2>안정성 분석</h2><p>부채 부담과 단기 지급능력, 자기자본 구성비를 확인합니다.</p></div></div>
-                <div className="analysis-grid"><div className="metric-cards">{[['부채비율',metrics.debtRatio],['유동비율',metrics.currentRatio],['자기자본비율',metrics.equityRatio]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{pct(v)}</strong></article>)}</div><div className="panel chart-panel"><h3>자본구조 구성</h3><div className="chart small doughnut"><Doughnut ref={stabilityChartRef} data={stabilityChart} options={{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'}}}} /></div></div></div><div className="section-comment stability-comment"><strong>분석 코멘트</strong><p>{sectionComments.stability.join(' ')}</p></div>
-              </section>
-
-              <section className="metric-section"><div className="section-title"><span>03</span><div><h2>성장성 분석</h2><p>전년 대비 외형과 이익, 자산의 증감 속도를 비교합니다.</p></div></div>
-                <div className="panel chart-panel"><div className="chart small"><Bar ref={growthChartRef} data={{labels:['매출액','영업이익','당기순이익','총자산'],datasets:[{label:'전년 대비 증감률',data:[metrics.revenueGrowth,metrics.operatingGrowth,metrics.netGrowth,metrics.assetGrowth],backgroundColor:['#2457d6','#12a594','#f59e0b','#7c3aed'],borderRadius:8}]}} options={{...chartOptions,scales:{y:{ticks:{callback:(v)=>`${v}%`}}}}} /></div></div><div className="section-comment growth-comment"><strong>분석 코멘트</strong><p>{sectionComments.growth.join(' ')}</p></div>
-              </section>
-
-              <section className="metric-section"><div className="section-title"><span>04</span><div><h2>현금흐름 분석</h2><p>영업에서 창출한 현금과 투자·재무활동의 현금 방향을 확인합니다.</p></div></div>
-                <div className="analysis-grid"><div className="metric-cards">{[['영업현금흐름',money(metrics.current.operatingCashFlow)],['현금전환율',pct(metrics.cashConversion)],['추정 잉여현금흐름',money(metrics.freeCashFlow)]].map(([l,v])=><article className="mini" key={l}><span>{l}</span><strong>{v}</strong></article>)}</div><div className="panel chart-panel"><h3>활동별 현금흐름</h3><div className="chart small"><Bar ref={cashChartRef} data={cashChart} options={chartOptions} /></div></div></div><div className="section-comment cash-comment"><strong>분석 코멘트</strong><p>{sectionComments.cashflow.join(' ')}</p></div>
-              </section>
-
-              <section className="insight final screen-only"><h2>종합 재무분석</h2>{insights.map((line) => <p key={line}>{line}</p>)}<div className="notice">본 분석은 DART 공시 재무계정을 기반으로 한 자동 분석이며, 기업가치나 투자 적합성을 단독으로 판단하는 자료가 아닙니다. 계정 누락 가능성과 산업별 차이를 고려해 공시 주석 및 사업보고서 원문을 함께 확인해야 합니다.</div></section>
-
-              <div className="actions no-print"><button className="secondary" onClick={() => setStep('summary')}>← 기본 요약</button><button className="secondary" onClick={() => setStep('blog')}>블로그 콘텐츠 만들기</button><button onClick={printReport}>PDF 분석보고서 저장</button></div>
+              <div className="actions no-print"><button className="secondary" onClick={() => setStep('blog')}>블로그 글 만들기</button><button onClick={printReport}>PDF로 저장</button></div>
+              <p className="report-note">공시 계정을 바탕으로 한 자동 분석입니다. 투자 판단 전에는 공시 원문을 함께 확인하세요.</p>
             </>
+          )}
+
+          {step !== 'search' && (analyzedReport || analysisSource === 'PDF') && (
+            <div hidden={step !== 'qa'}>
+            <FinancialQA
+              key={analyzedReport ? `${analyzedReport.rceptNo}-${fsDiv}` : 'pdf'}
+              companyName={selected?.corpName || '이 기업'}
+              year={metrics.current.year}
+              reportCode={reportCode}
+              reportLabel={reportCode ? reportName(reportCode) : '감사보고서'}
+              fsDiv={fsDiv}
+              corpCode={selected?.corpCode}
+              rceptNo={analyzedReport?.rceptNo}
+              source={analysisSource}
+              years={analysisYears}
+              sourceText={auditFinancialData?.sourceText}
+            />
+            </div>
           )}
 
           {step === 'blog' && (
@@ -888,14 +870,8 @@ window.onafterprint=()=>window.close();
         <div className="modal-backdrop no-print" role="presentation" onMouseDown={() => setReportModalOpen(false)}>
           <section className="report-modal" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" onMouseDown={(e) => e.stopPropagation()}>
             <button className="modal-close" type="button" onClick={() => setReportModalOpen(false)} aria-label="닫기">×</button>
-            <div className="eyebrow">AVAILABLE DART REPORTS</div>
-            <h2 id="report-modal-title">{reportCompany?.corpName} · {baseYear}년 보고서</h2>
-            <p className="modal-description">DART에 실제 제출된 정기보고서만 표시합니다. 분석할 보고서를 선택하세요.</p>
-
-            <div className="modal-settings">
-              <span>{fsDiv === 'CFS' ? '연결재무제표 기준' : '별도재무제표 기준'}</span>
-              <span>공시연도 {baseYear}</span>
-            </div>
+            <h2 id="report-modal-title">{reportCompany?.corpName}</h2>
+            <p className="modal-description">{baseYear}년에 공시된 보고서 · {fsDiv === 'CFS' ? '연결' : '별도'}재무제표</p>
 
             {reportLoading && <div className="modal-loading"><span className="spinner" /> 제출 보고서를 확인하고 있습니다.</div>}
 
@@ -908,7 +884,7 @@ window.onafterprint=()=>window.close();
   selectedFile={auditPdf}
   onFileSelect={setAuditPdf}
   onExtractedData={setAuditFinancialData}
-  onAnalyze={analyzeAuditPdf}
+  onAnalyze={(data) => analyzeAuditPdf(data, reportCompany)}
 />
               </div>
             )}
@@ -918,12 +894,10 @@ window.onafterprint=()=>window.close();
                 {availableReports.map((report) => (
                   <button key={`${report.rceptNo}-${report.reportCode}`} type="button" onClick={() => analyzeSelectedReport(report)}>
                     <div>
-                      <strong>{report.label}</strong>
-                      <span>{report.reportName}</span>
+                      <strong>{report.businessYear ? `${report.businessYear}년 ` : ''}{report.label}</strong>
                     </div>
                     <div className="report-date">
-                      <b>{report.rceptDateFormatted}</b>
-                      <span>분석하기 →</span>
+                      <b>{report.rceptDateFormatted} 공시</b>
                     </div>
                   </button>
                 ))}
@@ -933,7 +907,7 @@ window.onafterprint=()=>window.close();
         </div>
       )}
 
-      <footer className="no-print">Portfolio project · Data source: Open DART · made by Jubin Son</footer>
+      <footer className="no-print">자료: Open DART · made by Jubin Son</footer>
     </main>
   );
 }
